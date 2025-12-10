@@ -1,0 +1,290 @@
+// Lumox - Language Learning Platform
+// Database Schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Enums
+enum UserRole {
+  STUDENT
+  TEACHER
+  ADMIN
+}
+
+enum LanguageLevel {
+  A1_BEGINNER
+  A2_ELEMENTARY
+  B1_INTERMEDIATE
+  B2_UPPER_INTERMEDIATE
+  C1_ADVANCED
+  C2_PROFICIENT
+}
+
+enum LessonType {
+  VOCABULARY
+  GRAMMAR
+  CONVERSATION
+  READING
+  WRITING
+  LISTENING
+  MIXED
+}
+
+enum LessonStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum ExerciseType {
+  MULTIPLE_CHOICE
+  FILL_IN_BLANK
+  TRUE_FALSE
+  MATCHING
+  OPEN_ENDED
+  SPEAKING
+  LISTENING
+}
+
+enum ProgressStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+  MASTERED
+}
+
+// Models
+model User {
+  id            String   @id @default(uuid())
+  email         String   @unique
+  password      String
+  name          String
+  role          UserRole @default(STUDENT)
+  avatar        String?
+  isActive      Boolean  @default(true)
+  emailVerified Boolean  @default(false)
+
+  // Student specific fields
+  nativeLanguage    String?
+  targetLanguage    String?
+  currentLevel      LanguageLevel?
+  learningGoal      String?
+  weeklyGoalMinutes Int?               @default(180) // 3 hours default
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  lastLoginAt DateTime?
+
+  // Relations
+  refreshTokens    RefreshToken[]
+  lessons          Lesson[]
+  lessonProgress   LessonProgress[]
+  exerciseAttempts ExerciseAttempt[]
+  userStats        UserStats?
+  achievements     UserAchievement[]
+
+  @@index([email])
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  token     String   @unique
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([token])
+  @@map("refresh_tokens")
+}
+
+model Lesson {
+  id          String       @id @default(uuid())
+  title       String
+  description String?
+  content     Json         // Structured lesson content
+  language    String       // Target language (e.g., "en", "es", "fr")
+  level       LanguageLevel
+  type        LessonType
+  status      LessonStatus @default(DRAFT)
+
+  // AI Generation metadata
+  isAiGenerated   Boolean  @default(false)
+  generationPrompt String?
+
+  // Content metadata
+  estimatedDuration Int      // in minutes
+  topics            String[] // Array of topics covered
+  keywords          String[] // Keywords for search
+
+  // Creator info
+  createdById String
+  createdBy   User   @relation(fields: [createdById], references: [id])
+
+  // Timestamps
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  publishedAt DateTime?
+
+  // Relations
+  exercises       Exercise[]
+  lessonProgress  LessonProgress[]
+
+  @@index([language, level])
+  @@index([type, status])
+  @@index([createdById])
+  @@map("lessons")
+}
+
+model Exercise {
+  id           String       @id @default(uuid())
+  lessonId     String
+  type         ExerciseType
+  question     String
+  options      Json?        // For multiple choice, matching, etc.
+  correctAnswer Json        // Flexible structure for different types
+  explanation  String?
+  hint         String?
+  points       Int          @default(10)
+  orderIndex   Int          // Order within lesson
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  lesson   Lesson            @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  attempts ExerciseAttempt[]
+
+  @@index([lessonId, orderIndex])
+  @@map("exercises")
+}
+
+model LessonProgress {
+  id               String         @id @default(uuid())
+  userId           String
+  lessonId         String
+  status           ProgressStatus @default(NOT_STARTED)
+  progress         Float          @default(0) // 0-100
+  score            Float?         // Final score
+  timeSpentMinutes Int            @default(0)
+
+  // Completion tracking
+  startedAt   DateTime?
+  completedAt DateTime?
+  lastAccessedAt DateTime @default(now())
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lesson Lesson @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, lessonId])
+  @@index([userId, status])
+  @@index([lessonId])
+  @@map("lesson_progress")
+}
+
+model ExerciseAttempt {
+  id           String   @id @default(uuid())
+  userId       String
+  exerciseId   String
+  userAnswer   Json
+  isCorrect    Boolean
+  pointsEarned Int
+  timeSpentSeconds Int
+
+  // Timestamps
+  createdAt DateTime @default(now())
+
+  // Relations
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  exercise Exercise @relation(fields: [exerciseId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([exerciseId])
+  @@index([createdAt])
+  @@map("exercise_attempts")
+}
+
+model UserStats {
+  id     String @id @default(uuid())
+  userId String @unique
+
+  // Overall stats
+  totalPoints        Int @default(0)
+  currentStreak      Int @default(0) // Days
+  longestStreak      Int @default(0) // Days
+  totalTimeMinutes   Int @default(0)
+  lessonsCompleted   Int @default(0)
+  exercisesCompleted Int @default(0)
+
+  // Weekly stats
+  weeklyGoalProgress Float @default(0) // Percentage
+  weekStartDate      DateTime?
+
+  // Accuracy
+  totalAttempts      Int @default(0)
+  correctAttempts    Int @default(0)
+  accuracyRate       Float @default(0) // Percentage
+
+  // Last activity
+  lastActivityAt DateTime @default(now())
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("user_stats")
+}
+
+model Achievement {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  name        String
+  description String
+  icon        String
+  category    String   // e.g., "streak", "completion", "accuracy"
+  requirement Json     // Flexible requirements definition
+  points      Int      @default(0)
+
+  createdAt DateTime @default(now())
+
+  // Relations
+  userAchievements UserAchievement[]
+
+  @@index([category])
+  @@map("achievements")
+}
+
+model UserAchievement {
+  id            String   @id @default(uuid())
+  userId        String
+  achievementId String
+  earnedAt      DateTime @default(now())
+
+  // Relations
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  achievement Achievement @relation(fields: [achievementId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, achievementId])
+  @@index([userId])
+  @@map("user_achievements")
+}
